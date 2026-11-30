@@ -6,12 +6,24 @@ An academic prototype for visualizing building hazards and evacuation routes. Ev
 
 ## Features
 
-- Import DXF floor plans or upload PNG/JPG plans for manual map review.
+- Import DXF floor plans or upload PNG/JPG plans, then mark rooms, corridors, doors, stairs, exits, connections, and walls on image plans.
+- Choose which marked rooms have cameras. Edit saved image-based maps later to add, rename, change, or remove areas and connections.
+- Save uploaded map data in MongoDB and restore the active map after a page refresh. The map service reloads saved graphs when needed.
 - Simulate fire, smoke, crowding, blocked areas, and custom-severity hazards.
 - Visualize hazards, alerts, and evacuation routes on the selected map.
 - Reroute from an affected area through a connected door to the nearest reachable stairs; use a reachable exit if stairs are unavailable.
-- Analyze images for people, fire, and smoke with the AI service.
+- Analyze an uploaded image for a selected camera, or send periodic webcam frames from a live feed, to estimate people and detect fire or smoke.
+- Show analysis and hazard alerts in dismissible notifications. Moderate and higher risk states receive stronger emergency styling; a high-risk state can play the emergency alarm when sound is enabled.
 - Zoom the floor map from 67% to 200%.
+
+## Dashboard workflow
+
+1. Import a DXF, PNG, or JPG floor plan. For an image plan, mark the areas and exits, connect walkable areas, draw walls, and select the rooms that have cameras.
+2. Save the map. After a refresh, the app restores the last active map in that browser; saved map data is kept in MongoDB.
+3. Select a camera to upload a still image for analysis or start a live webcam feed. The AI service returns people counts, fire/smoke detections, and a risk score. Analysis banners close automatically after 10 seconds and can also be dismissed manually.
+4. Review alerts and any route update on the map. Use the map editor to update an image-based floor plan as rooms, exits, or connections change.
+
+The current prototype risk heuristic assigns 30 points to smoke and 60 to fire. Scores map to LOW (0–25), MODERATE (26–50), HIGH (51–75), and CRITICAL (76–100); combined signals are capped at 100. A smoke-only result is therefore MODERATE. These thresholds and weights are demonstration settings, not an approved fire-safety standard.
 
 ## Architecture
 
@@ -81,7 +93,7 @@ The backend reads its settings from `backend/.env`; a starter file is provided a
 
 ## AI model files
 
-The AI service loads both model files when it starts:
+The AI service loads both model files when it starts. Restart it after changing model files or AI scoring settings so the running process loads the updated configuration:
 
 - `ai-service/models/person/yolo26n.pt`
 - `ai-service/models/fire_smoke/best.pt`

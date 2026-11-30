@@ -25,7 +25,7 @@ FIRE_SMOKE_CLASS_NAMES = {0: "smoke", 1: "fire"}
 # Risk weights (configurable, academic prototype)
 RISK_WEIGHTS = {
     "fire": 60,
-    "smoke": 20,
+    "smoke": 30,
     "density_high": 15,
     "density_critical": 20,
 }

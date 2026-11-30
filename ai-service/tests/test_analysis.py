@@ -60,8 +60,8 @@ def test_risk_fire_smoke_crowd():
 
 def test_risk_smoke_only():
     r = calculate_risk(fire_detected=False, smoke_detected=True, density_level="LOW")
-    assert r["riskScore"] == 20
-    assert r["riskLevel"] == "LOW"
+    assert r["riskScore"] == 30
+    assert r["riskLevel"] == "MODERATE"
 
 
 def test_risk_no_hazard():

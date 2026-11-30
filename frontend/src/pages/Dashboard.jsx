@@ -10,6 +10,7 @@ import { resolveAlert, resolveAll } from '../services/api';
 import { getNodeDisplayName } from '../utils/mapLabels';
 
 const ANALYSIS_NOTICE_TTL = 10000;
+const EMERGENCY_ALARM_URL = '/sounds/31736081-emergency-warning-system-united-states-313128.mp3';
 
 export default function Dashboard() {
   const {
@@ -40,7 +41,7 @@ export default function Dashboard() {
     ? `${mapData?.mapId || 'active-map'}:${currentRisk}:${simResult?.detection?.cameraId || simResult?.cameraId || 'monitoring'}`
     : null;
   const destinationType = mapData?.nodes?.[route?.exitNode]?.type || route?.destinationType;
-  const destinationLabel = destinationType === 'stairs' ? 'Stairs' : 'Exit';
+  const destinationLabel = ['stairs', 'stair'].includes(destinationType) ? 'Stairs' : 'Exit';
   const displayRoute = route?.route?.map(nodeId => getNodeDisplayName(mapData?.nodes?.[nodeId], nodeId));
   const startLabel = getNodeDisplayName(mapData?.nodes?.[route?.startNode], route?.startNode);
   const exitLabel = getNodeDisplayName(mapData?.nodes?.[route?.exitNode], route?.exitNode);
@@ -48,7 +49,15 @@ export default function Dashboard() {
   const blockedLabel = blockedNodeId
     ? getNodeDisplayName(mapData?.nodes?.[blockedNodeId], blockedNodeId)
     : '';
-  const reroutedRoute = [route, simResult?.route].find(item => item?.rerouted && item.route?.length);
+  const reroutedRoute = [route, simResult?.route].find(item =>
+    (item?.rerouted && item.route?.length) || item?.evacuationFailures?.length);
+  const rerouteRoutes = Array.isArray(reroutedRoute?.evacuationRoutes)
+    ? reroutedRoute.evacuationRoutes
+    : reroutedRoute
+      ? [reroutedRoute]
+      : [];
+  const hasRoomEvacuationAssignments = (reroutedRoute?.evacuationRoutes?.length || 0) > 1 ||
+    (reroutedRoute?.evacuationFailures?.length || 0) > 0;
   const rerouteNodes = reroutedRoute?.route || [];
   const rerouteLabels = rerouteNodes.map(nodeId => getNodeDisplayName(mapData?.nodes?.[nodeId], nodeId));
   const rerouteBlockedId = reroutedRoute?.blockedNode || simResult?.route?.blockedNode;
@@ -58,7 +67,7 @@ export default function Dashboard() {
   const rerouteExitId = reroutedRoute?.exitNode;
   const rerouteExitLabel = getNodeDisplayName(mapData?.nodes?.[rerouteExitId], rerouteExitId);
   const rerouteKey = reroutedRoute
-    ? `${mapData?.mapId || 'active-map'}:${rerouteNodes.join('>')}:${rerouteBlockedId || ''}`
+    ? `${mapData?.mapId || 'active-map'}:${rerouteRoutes.map(item => `${item.startNode}:${(item.route || []).join('>')}`).join('|')}:${rerouteBlockedId || ''}`
     : null;
   const showReroutedPath = Boolean(reroutedRoute && rerouteKey !== dismissedRerouteKey);
 
@@ -76,46 +85,24 @@ export default function Dashboard() {
   const stopAlarm = useCallback((updateState = true) => {
     const alarm = alarmRef.current;
     if (!alarm) return;
-    window.clearInterval(alarm.interval);
-    try { alarm.oscillator?.stop(); } catch { /* oscillator may already be stopped */ }
-    alarm.context?.close().catch(() => {});
+    alarm.audio.pause();
+    alarm.audio.currentTime = 0;
     alarmRef.current = null;
     if (updateState) setAlarmSounding(false);
   }, []);
 
   const startAlarm = useCallback(async () => {
-    const AudioContextType = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextType) return false;
-
     try {
       let alarm = alarmRef.current;
-      if (!alarm || alarm.context.state === 'closed') {
-        alarm = { context: new AudioContextType(), oscillator: null, interval: null };
+      if (!alarm) {
+        const audio = new Audio(EMERGENCY_ALARM_URL);
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.volume = 0.8;
+        alarm = { audio };
         alarmRef.current = alarm;
       }
-      await alarm.context.resume();
-      if (alarm.context.state !== 'running') return false;
-      if (!alarm.oscillator) {
-        const oscillator = alarm.context.createOscillator();
-        const gain = alarm.context.createGain();
-        oscillator.type = 'triangle';
-        oscillator.frequency.value = 650;
-        gain.gain.value = 0.035;
-        oscillator.connect(gain);
-        gain.connect(alarm.context.destination);
-        oscillator.start();
-        const wail = () => {
-          const now = alarm.context.currentTime;
-          oscillator.frequency.cancelScheduledValues(now);
-          oscillator.frequency.setValueAtTime(650, now);
-          oscillator.frequency.linearRampToValueAtTime(1120, now + 0.52);
-          oscillator.frequency.linearRampToValueAtTime(650, now + 1.04);
-        };
-        alarm.oscillator = oscillator;
-        alarm.gain = gain;
-        wail();
-        alarm.interval = window.setInterval(wail, 1080);
-      }
+      await alarm.audio.play();
       setAlarmSounding(true);
       return true;
     } catch {
@@ -188,10 +175,10 @@ export default function Dashboard() {
     setAlarmBlocked(!started);
   }
 
-  async function handleSimulate(scenario, nodeId, riskLevel, startNode) {
+  async function handleSimulate(scenario, nodeId, riskLevel) {
     setSimLoading(true);
     try {
-      await runSimulation(scenario, nodeId, riskLevel, startNode);
+      await runSimulation(scenario, nodeId, riskLevel);
     } finally {
       setSimLoading(false);
     }
@@ -333,19 +320,48 @@ export default function Dashboard() {
               <div className="rerouted-path-heading">
                 <span className="reroute-signal" aria-hidden="true">!</span>
                 <div>
-                  <strong>EVACUATION ROUTE REROUTED</strong>
-                  <span>{rerouteBlockedLabel ? `Avoid ${rerouteBlockedLabel}` : 'A new safe route is active'}</span>
+                  <strong>{reroutedRoute.rerouted ? 'EVACUATION ROUTE REROUTED' : 'NO SAFE ROOM ROUTES'}</strong>
+                  <span>{rerouteBlockedLabel ? `Avoid ${rerouteBlockedLabel}` : 'Review blocked areas and map connections'}</span>
                 </div>
-                <b>{rerouteExitId ? `TO ${rerouteExitLabel}` : 'FOLLOW THE HIGHLIGHTED PATH'}</b>
+                <b>{hasRoomEvacuationAssignments ? 'EVACUATE ALL ROOMS' : rerouteExitId ? `TO ${rerouteExitLabel}` : 'FOLLOW THE HIGHLIGHTED PATH'}</b>
               </div>
               <div className="rerouted-path-nodes">
-                {rerouteLabels.map((label, index) => (
+                {!hasRoomEvacuationAssignments && rerouteLabels.map((label, index) => (
                   <span className="rerouted-path-step" key={`${rerouteNodes[index]}-${index}`}>
                     {index > 0 && <i aria-hidden="true">›</i>}
                     <strong>{label}</strong>
                   </span>
                 ))}
               </div>
+              {hasRoomEvacuationAssignments && (
+                <div className="evacuation-routes">
+                  {rerouteRoutes.map((evacuationRoute, routeIndex) => {
+                    const path = evacuationRoute.route || [];
+                    const pathLabels = path.map(nodeId => getNodeDisplayName(mapData?.nodes?.[nodeId], nodeId));
+                    const from = getNodeDisplayName(mapData?.nodes?.[evacuationRoute.startNode], evacuationRoute.startNode);
+                    const to = getNodeDisplayName(mapData?.nodes?.[evacuationRoute.exitNode], evacuationRoute.exitNode);
+                    return (
+                      <div className="room-evacuation-route" key={`${evacuationRoute.startNode}-${routeIndex}`}>
+                        <strong className="room-evacuation-heading">{from} to {to}</strong>
+                        <div className="room-evacuation-steps">
+                          {pathLabels.map((label, index) => (
+                            <span className="rerouted-path-step" key={`${path[index]}-${index}`}>
+                              {index > 0 && <i aria-hidden="true">›</i>}
+                              <strong>{label}</strong>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {reroutedRoute.evacuationFailures?.length > 0 && (
+                    <p className="room-evacuation-failure">
+                      No safe route found for: {reroutedRoute.evacuationFailures
+                        .map(nodeId => getNodeDisplayName(mapData?.nodes?.[nodeId], nodeId)).join(', ')}
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
           )}
           <div className="map-toolbar panel">

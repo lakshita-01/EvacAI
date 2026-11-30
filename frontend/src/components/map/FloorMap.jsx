@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 const W = 800;
 const H = 520;
 const ZOOM_LEVELS = [0.67, 0.75, 1, 1.25, 1.5, 1.75, 2];
+const ROUTE_COLORS = ['#facc15', '#22d3ee', '#fb923c', '#a78bfa', '#4ade80', '#f472b6'];
 
 function scaleX(x) { return (x / 1200) * W; }
 function scaleY(y) { return (y / 800) * H; }
@@ -24,9 +25,13 @@ export default function FloorMap({ mapData, route, showControls = {}, mapImage =
   );
 
   const { nodes = {}, edges = [], exits = [], cameras = [], walls = [] } = mapData;
-  const routeSet = new Set(route?.route || []);
-  const routeArr = route?.route || [];
-  const routeColor = route?.rerouted ? '#facc15' : '#22d3ee';
+  const displayedRoutes = route?.evacuationRoutes?.length
+    ? route.evacuationRoutes
+    : route?.route?.length
+      ? [route]
+      : [];
+  const routeSet = new Set(displayedRoutes.flatMap(item => item.route || []));
+  const routeColor = route?.rerouted ? ROUTE_COLORS[0] : '#22d3ee';
 
   const {
     showHeatmap = true,
@@ -92,14 +97,19 @@ export default function FloorMap({ mapData, route, showControls = {}, mapImage =
         const t = nodes[edge.target];
         if (!s || !t) return null;
         const isBlocked = edge.blocked;
-        const isOnRoute = routeArr.includes(edge.source) && routeArr.includes(edge.target) &&
-          Math.abs(routeArr.indexOf(edge.source) - routeArr.indexOf(edge.target)) === 1;
+        const routeIndex = displayedRoutes.findIndex(item => {
+          const routeNodes = item.route || [];
+          return routeNodes.includes(edge.source) && routeNodes.includes(edge.target) &&
+            Math.abs(routeNodes.indexOf(edge.source) - routeNodes.indexOf(edge.target)) === 1;
+        });
+        const isOnRoute = routeIndex >= 0;
+        const edgeRouteColor = route?.rerouted ? ROUTE_COLORS[routeIndex % ROUTE_COLORS.length] : routeColor;
 
         return (
           <line key={i}
             x1={scaleX(s.x)} y1={scaleY(s.y)}
             x2={scaleX(t.x)} y2={scaleY(t.y)}
-            stroke={isBlocked ? '#ef4444' : isOnRoute && showRoute ? routeColor : '#374151'}
+            stroke={isBlocked ? '#ef4444' : isOnRoute && showRoute ? edgeRouteColor : '#374151'}
             strokeWidth={isBlocked ? 3 : isOnRoute && showRoute ? 6 : 1.5}
             strokeDasharray={isBlocked ? '6,4' : isOnRoute ? '0' : '0'}
             opacity={0.8}
@@ -108,21 +118,23 @@ export default function FloorMap({ mapData, route, showControls = {}, mapImage =
       })}
 
       {/* ── Route path highlight ── */}
-      {showRoute && routeArr.length > 1 && (() => {
-        const pts = routeArr
+      {showRoute && displayedRoutes.map((item, routeIndex) => {
+        const pts = (item.route || [])
           .map(id => nodes[id])
           .filter(Boolean)
           .map(n => `${scaleX(n.x)},${scaleY(n.y)}`)
           .join(' ');
+        if ((item.route || []).length < 2) return null;
+        const color = route?.rerouted ? ROUTE_COLORS[routeIndex % ROUTE_COLORS.length] : routeColor;
         return (
-          <>
+          <g key={`evacuation-route-${item.startNode || routeIndex}`}>
             <polyline points={pts} fill="none" stroke="#07111f"
               strokeWidth={10} strokeLinecap="round" strokeLinejoin="round" opacity={0.9} />
-            <polyline points={pts} fill="none" stroke={routeColor}
+            <polyline points={pts} fill="none" stroke={color}
               strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" />
-          </>
+          </g>
         );
-      })()}
+      })}
 
       {/* ── Nodes ── */}
       {Object.values(nodes).map((node) => {
@@ -135,6 +147,10 @@ export default function FloorMap({ mapData, route, showControls = {}, mapImage =
         const isExit    = node.type === 'exit';
         const isBlocked = node.blocked;
         const isOnRoute = routeSet.has(node.id);
+        const nodeRouteIndex = displayedRoutes.findIndex(item => (item.route || []).includes(node.id));
+        const nodeRouteColor = route?.rerouted && nodeRouteIndex >= 0
+          ? ROUTE_COLORS[nodeRouteIndex % ROUTE_COLORS.length]
+          : routeColor;
         const risk      = node.risk || 'normal';
 
         return (
@@ -149,7 +165,7 @@ export default function FloorMap({ mapData, route, showControls = {}, mapImage =
             {/* Node circle */}
             <circle cx={cx} cy={cy} r={r}
               fill={isBlocked ? '#7f1d1d' : NODE_TYPE_COLORS[node.type] || '#374151'}
-              stroke={isOnRoute && showRoute ? routeColor : isBlocked ? '#ef4444' : '#6b7280'}
+              stroke={isOnRoute && showRoute ? nodeRouteColor : isBlocked ? '#ef4444' : '#6b7280'}
               strokeWidth={isOnRoute ? 3 : 1.5}
             />
 
@@ -215,7 +231,7 @@ export default function FloorMap({ mapData, route, showControls = {}, mapImage =
           { color: '#16a34a', label: 'Exit' },
           { color: '#7c3aed', label: 'Stairs' },
           { color: '#ef4444', label: 'Blocked' },
-          { color: routeColor, label: route?.rerouted ? 'Rerouted route' : 'Route' },
+          { color: routeColor, label: route?.evacuationRoutes?.length ? 'Room evacuation routes' : route?.rerouted ? 'Rerouted route' : 'Route' },
         ].map(({ color, label }, i) => (
           <g key={label} transform={`translate(${(i % 3) * 90}, ${Math.floor(i / 3) * 18})`}>
             <rect width={12} height={12} rx={2} fill={color} />

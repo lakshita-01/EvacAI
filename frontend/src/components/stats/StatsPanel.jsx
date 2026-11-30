@@ -10,7 +10,7 @@ export default function StatsPanel({ route, simResult, mapData }) {
     ? getNodeDisplayName(mapData?.nodes?.[destinationId], destinationId)
     : '—';
   const destinationType = mapData?.nodes?.[destinationId]?.type || route?.destinationType;
-  const destinationLabel = destinationType === 'stairs' ? 'Stairs' : 'Exit';
+  const destinationLabel = ['stairs', 'stair'].includes(destinationType) ? 'Stairs' : 'Exit';
   const originId = route?.startNode;
   const origin = originId ? getNodeDisplayName(mapData?.nodes?.[originId], originId) : '—';
   const blockedNodeId = simResult?.route?.blockedNode || simResult?.blockedNodes?.[0];

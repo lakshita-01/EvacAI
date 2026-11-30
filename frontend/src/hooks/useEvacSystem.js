@@ -38,6 +38,7 @@ export function useEvacSystem() {
   const streamRef    = useRef(null);
   const intervalRef  = useRef(null);
   const videoRef     = useRef(null);
+  const frameInFlightRef = useRef(false);
   const activeMapIdRef = useRef(null);
 
   useEffect(() => {
@@ -105,7 +106,7 @@ export function useEvacSystem() {
     socket.on('alert', (alert) => setAlerts(prev => [alert, ...prev].slice(0, 50)));
     socket.on('stateUpdate', (update) => {
       if (update.mapId && activeMapIdRef.current && update.mapId !== activeMapIdRef.current) return;
-      if (update.route?.route) setRoute(update.route);
+      if (update.route) setRoute(update.route.route ? update.route : null);
       if (update.type === 'LIVE' && update.detection) {
         setSimResult({ detection: update.detection, route: update.route || null, analysisSource: 'live' });
       }
@@ -119,14 +120,15 @@ export function useEvacSystem() {
   // Capture one frame from the video element and POST it
   const captureAndSend = useCallback(async (cameraId) => {
     const video = videoRef.current;
-    if (!video || video.readyState < 2) return;
+    if (!video || video.readyState < 2 || frameInFlightRef.current) return;
+    frameInFlightRef.current = true;
 
-    const canvas = document.createElement('canvas');
-    canvas.width  = video.videoWidth  || 640;
-    canvas.height = video.videoHeight || 480;
-    canvas.getContext('2d').drawImage(video, 0, 0);
-
-    canvas.toBlob(async (blob) => {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width  = video.videoWidth  || 640;
+      canvas.height = video.videoHeight || 480;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.85));
       if (!blob) return;
       const form = new FormData();
       form.append('file', blob, 'frame.jpg');
@@ -141,15 +143,20 @@ export function useEvacSystem() {
       try {
         const res = await liveFrame(form);
         setSimResult({ ...res.data, analysisSource: 'live' });
+        if (res.data?.route) setRoute(res.data.route.route ? res.data.route : null);
         const risk = res.data?.risk?.level || 'unknown';
         const fire  = res.data?.fireSmoke?.fireDetected  ? '🔥' : '';
         const smoke = res.data?.fireSmoke?.smokeDetected ? '💨' : '';
         const ppl   = res.data?.people?.count ?? '?';
         setLiveStatus(`${cameraId} | people: ${ppl} ${fire}${smoke} risk: ${risk.toUpperCase()}`);
       } catch (e) {
-        setLiveStatus(`ERROR: ${e.message}`);
+        setLiveStatus(`ERROR: ${e.response?.data?.error || e.message}`);
       }
-    }, 'image/jpeg', 0.85);
+    } catch (e) {
+      setLiveStatus(`ERROR: ${e.message}`);
+    } finally {
+      frameInFlightRef.current = false;
+    }
   }, [mapData]);
 
   const startLive = useCallback(async (cameraId) => {
@@ -205,6 +212,7 @@ export function useEvacSystem() {
     try {
       const res = await liveFrame(form);
       setSimResult({ ...res.data, analysisSource: 'upload' });
+      if (res.data?.route) setRoute(res.data.route.route ? res.data.route : null);
       const risk = res.data?.risk?.level || 'unknown';
       const fire = res.data?.fireSmoke?.fireDetected ? 'Fire detected' : '';
       const smoke = res.data?.fireSmoke?.smokeDetected ? 'Smoke detected' : '';
@@ -221,10 +229,10 @@ export function useEvacSystem() {
   // Stop stream on unmount
   useEffect(() => () => stopLive(), [stopLive]);
 
-  const runSimulation = useCallback(async (scenario, nodeId, riskLevel, startNode) => {
+  const runSimulation = useCallback(async (scenario, nodeId, riskLevel) => {
     const activeMapId = mapData?.mapId || 'DEMO-MAP-001';
     try {
-      const res = await simulate({ scenario, mapId: activeMapId, nodeId, riskLevel, startNode });
+      const res = await simulate({ scenario, mapId: activeMapId, nodeId, riskLevel });
       setSimResult(res.data);
       setRoute(res.data.route?.route ? res.data.route : null);
       const mapRes = await getMap(activeMapId);

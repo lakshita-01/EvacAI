@@ -90,7 +90,7 @@ def reroute_via_nearest_door_to_stairs(
     algorithm: str = "astar",
 ) -> dict:
     """Route from the evacuation origin through its nearest usable door to stairs."""
-    stair_nodes = [node_id for node_id, node in nodes.items() if node.get("type") == "stairs"]
+    stair_nodes = [node_id for node_id, node in nodes.items() if node.get("type") in {"stairs", "stair"}]
     if not stair_nodes:
         return astar(nodes, edges, start_node, exits, algorithm)
 
@@ -135,6 +135,83 @@ def reroute_via_nearest_door_to_stairs(
         return stair_route
 
     return astar(nodes, edges, start_node, exits, algorithm)
+
+
+def evacuate_rooms_to_safe_exits(
+    nodes: dict,
+    edges: list[dict],
+    room_ids: list[str],
+    exits: list[str],
+    algorithm: str = "astar",
+) -> tuple[list[dict], list[str]]:
+    """Assign each room a route to a safe exit, favoring distinct exits and paths."""
+    # Prefer real exits. Use stairs for a room only when no safe exit is
+    # reachable from it, so an exit incident routes rooms to other exits.
+    safe_exits = [
+        node_id for node_id, node in nodes.items()
+        if node.get("type") == "exit"
+        and not node.get("blocked", False)
+    ]
+    safe_stairs = [
+        node_id for node_id, node in nodes.items()
+        if node.get("type") in {"stairs", "stair"}
+        and not node.get("blocked", False)
+    ]
+
+    candidates_by_room = {}
+    for room_id in room_ids:
+        def routes_to(destinations):
+            candidates = []
+            for destination in destinations:
+                result = astar(nodes, edges, room_id, [destination], algorithm)
+                if "route" in result:
+                    result["destinationType"] = nodes[destination].get("type")
+                    candidates.append(result)
+            return candidates
+
+        candidates = routes_to(safe_exits)
+        if not candidates:
+            candidates = routes_to(safe_stairs)
+        candidates_by_room[room_id] = candidates
+
+    assigned = []
+    failures = []
+    used_destinations = set()
+    used_edges = set()
+    room_order = sorted(room_ids, key=lambda room_id: (len(candidates_by_room[room_id]), room_id))
+
+    for room_id in room_order:
+        candidates = candidates_by_room[room_id]
+        if not candidates:
+            failures.append(room_id)
+            continue
+
+        unused_destination_candidates = [
+            candidate for candidate in candidates
+            if candidate["exitNode"] not in used_destinations
+        ]
+        pool = unused_destination_candidates or candidates
+
+        def route_score(candidate):
+            candidate_edges = {
+                tuple(sorted(pair))
+                for pair in zip(candidate["route"], candidate["route"][1:])
+            }
+            overlap = len(candidate_edges & used_edges)
+            # Spread people across unused destinations first, then reduce
+            # shared corridor segments while keeping routes reasonably short.
+            return (candidate["exitNode"] in used_destinations,
+                    overlap, candidate["distance"], candidate["exitNode"])
+
+        chosen = min(pool, key=route_score)
+        assigned.append(chosen)
+        used_destinations.add(chosen["exitNode"])
+        used_edges.update(
+            tuple(sorted(pair))
+            for pair in zip(chosen["route"], chosen["route"][1:])
+        )
+
+    return assigned, failures
 
 
 def _run_astar(nodes: dict, adj: dict, start: str, goal: str, algorithm: str) -> dict | None:

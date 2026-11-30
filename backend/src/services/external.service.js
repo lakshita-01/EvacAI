@@ -11,7 +11,9 @@ function serviceUrl(url, hostport, localFallback) {
 const AI_URL = serviceUrl(process.env.AI_SERVICE_URL, process.env.AI_SERVICE_HOSTPORT, 'http://127.0.0.1:8000');
 const MAP_URL = serviceUrl(process.env.MAP_SERVICE_URL, process.env.MAP_SERVICE_HOSTPORT, 'http://127.0.0.1:8001');
 
-const aiClient = axios.create({ baseURL: AI_URL, timeout: 120000 });
+// Hosted model services can need extra time to wake up and load their weights.
+const AI_ANALYSIS_TIMEOUT_MS = Number(process.env.AI_ANALYSIS_TIMEOUT_MS) || 300000;
+const aiClient = axios.create({ baseURL: AI_URL, timeout: AI_ANALYSIS_TIMEOUT_MS });
 const mapClient = axios.create({ baseURL: MAP_URL, timeout: 10000 });
 
 async function analyzeFrame(fileBuffer, filename, cameraId, roomCapacity = 50) {
@@ -19,8 +21,21 @@ async function analyzeFrame(fileBuffer, filename, cameraId, roomCapacity = 50) {
   form.append('file', fileBuffer, { filename: filename || 'frame.jpg' });
   form.append('camera_id', cameraId);
   form.append('room_capacity', String(roomCapacity));
-  const res = await aiClient.post('/api/analyze/frame', form, { headers: form.getHeaders() });
-  return res.data;
+  try {
+    const res = await aiClient.post('/api/analyze/frame', form, { headers: form.getHeaders() });
+    return res.data;
+  } catch (err) {
+    if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
+      const timeoutError = new Error(
+        `AI analysis timed out after ${Math.round(AI_ANALYSIS_TIMEOUT_MS / 1000)} seconds. ` +
+        'The analysis service may still be starting or may be busy. Please retry shortly.'
+      );
+      timeoutError.status = 504;
+      timeoutError.cause = err;
+      throw timeoutError;
+    }
+    throw err;
+  }
 }
 
 async function getAIHealth() {

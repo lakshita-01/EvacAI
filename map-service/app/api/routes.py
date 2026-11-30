@@ -11,7 +11,7 @@ from typing import Literal
 
 from app.graph.builder import build_demo_graph, build_graph_from_entities, segments_intersect
 from app.parsers.dxf_parser import parse_dxf
-from app.routing.astar import astar, reroute_via_nearest_door_to_stairs
+from app.routing.astar import astar, evacuate_rooms_to_safe_exits, reroute_via_nearest_door_to_stairs
 from app.routing.hazard_mapper import apply_hazard_to_graph, reset_node_hazard
 
 router = APIRouter()
@@ -164,6 +164,38 @@ def reroute(req: HazardRequest):
 
     if not req.startNode:
         return {"message": "Hazard applied", "nodeId": req.nodeId, "riskLevel": req.riskLevel}
+
+    incident_type = nodes.get(req.nodeId, {}).get("type")
+    if incident_type in {"exit", "stairs", "stair", "corridor", "junction"}:
+        room_ids = [node_id for node_id, node in nodes.items() if node.get("type") == "room"]
+        evacuation_routes, evacuation_failures = evacuate_rooms_to_safe_exits(
+            nodes=nodes,
+            edges=edges,
+            room_ids=room_ids,
+            exits=g["exits"],
+            algorithm="dijkstra",
+        )
+        if not evacuation_routes:
+            return {
+                "rerouted": False,
+                "reason": "No safe exit or stair route is available for any room",
+                "blockedNode": req.nodeId,
+                "evacuationRoutes": [],
+                "evacuationFailures": room_ids,
+            }
+
+        primary_route = evacuation_routes[0]
+        return {
+            **primary_route,
+            "evacuationRoutes": evacuation_routes,
+            "evacuationFailures": evacuation_failures,
+            "rerouted": True,
+            "blockedNode": req.nodeId,
+            "reason": (
+                f"{req.riskLevel} detected at {req.nodeId} ({incident_type}) via camera "
+                f"{req.cameraId}; assigned routes for each room around the blocked area"
+            ),
+        }
 
     # Recalculate route
     result = reroute_via_nearest_door_to_stairs(

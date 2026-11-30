@@ -6,15 +6,18 @@ An academic prototype for visualizing building hazards and evacuation routes. Ev
 
 ## Features
 
-- Import DXF floor plans or upload PNG/JPG plans, then mark rooms, corridors, doors, stairs, exits, connections, and walls on image plans.
+- Import DXF floor plans or upload PNG/JPG plans, then mark rooms, corridors, doors, stairs, exits, connections, and walls on image plans. Rooms attach to nearby doors, and door nodes form the automatic connection network.
 - Choose which marked rooms have cameras. Edit saved image-based maps later to add, rename, change, or remove areas and connections.
 - Save uploaded map data in MongoDB and restore the active map after a page refresh. The map service reloads saved graphs when needed.
 - Simulate fire, smoke, crowding, blocked areas, and custom-severity hazards.
 - Visualize hazards, alerts, and evacuation routes on the selected map.
-- Reroute from an affected area through a connected door to the nearest reachable stairs; use a reachable exit if stairs are unavailable.
+- Reroute from an affected room through connected doors toward reachable stairs, with exits as a fallback.
+- A room fire starts evacuation at that room. A hazard at an exit, stair, corridor, or junction calculates a route for every room toward safe exits, preferring distinct exits and paths where the map allows.
 - Analyze an uploaded image for a selected camera, or send periodic webcam frames from a live feed, to estimate people and detect fire or smoke.
 - Show analysis and hazard alerts in dismissible notifications. Moderate and higher risk states receive stronger emergency styling; a high-risk state can play the emergency alarm when sound is enabled.
 - Zoom the floor map from 67% to 200%.
+
+For a detailed architecture walkthrough, file-by-file guide, and viva/interview practice questions, see [`docs/VIVA_INTERVIEW_GUIDE.md`](./docs/VIVA_INTERVIEW_GUIDE.md).
 
 ## Dashboard workflow
 
@@ -23,7 +26,7 @@ An academic prototype for visualizing building hazards and evacuation routes. Ev
 3. Select a camera to upload a still image for analysis or start a live webcam feed. The AI service returns people counts, fire/smoke detections, and a risk score. Analysis banners close automatically after 10 seconds and can also be dismissed manually.
 4. Review alerts and any route update on the map. Use the map editor to update an image-based floor plan as rooms, exits, or connections change.
 
-The current prototype risk heuristic assigns 30 points to smoke and 60 to fire. Scores map to LOW (0–25), MODERATE (26–50), HIGH (51–75), and CRITICAL (76–100); combined signals are capped at 100. A smoke-only result is therefore MODERATE. These thresholds and weights are demonstration settings, not an approved fire-safety standard.
+The current prototype risk heuristic assigns 30 points to smoke and 60 to fire. Scores map to LOW (0–25), MODERATE (26–50), HIGH (51–75), and CRITICAL (76–100); combined signals are capped at 100. Smoke-only analysis and smoke simulations are MODERATE, and smoke alerts use WARNING severity. Fire detections are treated as CRITICAL by the backend. These thresholds and weights are demonstration settings, not an approved fire-safety standard.
 
 ## Architecture
 
@@ -89,6 +92,7 @@ The backend reads its settings from `backend/.env`; a starter file is provided a
 | `PORT` | Backend HTTP port | `3001` |
 | `MONGO_URI` | MongoDB connection string | `mongodb://127.0.0.1:27017/evacai` |
 | `AI_SERVICE_URL` | AI service base URL | `http://127.0.0.1:8000` |
+| `AI_ANALYSIS_TIMEOUT_MS` | Maximum wait for one AI image analysis (hosted model startup may be slow) | `300000` (5 minutes) |
 | `MAP_SERVICE_URL` | Map service base URL | `http://127.0.0.1:8001` |
 
 ## AI model files
@@ -145,7 +149,7 @@ Deployment configuration is included in [`render.yaml`](./render.yaml) and [`fro
 
 6. Deploy the frontend after the Render backend is available. Verify the backend root (`/`), `/api/ai/health`, and the deployed dashboard.
 
-Render's free services sleep when idle and share a monthly free-instance-hours allowance. Hugging Face Spaces may also sleep; the AI service uses ZeroGPU and free accounts have a daily GPU usage quota. Atlas network access should be restricted as much as your hosting setup allows. This app has no user authentication, and uploaded map graphs are held in map-service memory; treat it as a public demo and do not upload sensitive building plans.
+Render's free services may sleep when idle. Hugging Face Spaces may also sleep, and ZeroGPU has account usage limits. Atlas network access should be restricted as much as your hosting setup allows. This app has no user authentication. Map-service graphs are held in memory while MongoDB stores saved graph data that the backend can restore after a service restart. Treat the app as a public demo and do not upload sensitive building plans.
 
 ## Project layout
 
@@ -156,10 +160,11 @@ Render's free services sleep when idle and share a monthly free-instance-hours a
 ├── docs/             Project documentation
 ├── frontend/         React dashboard
 ├── map-service/      Floor-plan processing and route planning
+├── start-local.ps1   Local service launcher with health checks
+├── stop-local.ps1    Stops services started by the launcher
 ├── docker-compose.yml
 ├── render.yaml
-├── start-local.ps1
-└── stop-local.ps1
+└── best.pt           Legacy model file at repository root (not used by configured model paths)
 ```
 
 ## Limitations
@@ -167,7 +172,7 @@ Render's free services sleep when idle and share a monthly free-instance-hours a
 - Image-based floor plans require operator-marked rooms, exits, connections, and walls; image upload does not automatically infer building topology.
 - AI detection quality depends on model weights, training data, camera placement, and image conditions.
 - Risk scoring is a prototype heuristic, not a certified safety standard.
-- Map graphs are stored in map-service memory and need to be reloaded after that service restarts.
+- The map service keeps its working graph in memory; the backend restores saved graph data from MongoDB when the map is requested after a restart.
 - The application has no authentication and is not designed for sensitive or production emergency use.
 
 ## License

@@ -6,6 +6,25 @@ const Detection = require('../models/Detection');
 const Camera = require('../models/Camera');
 const Route = require('../models/Route');
 
+async function saveRouteResults(mapId, routeResult, fallbackStartNode) {
+  const routes = routeResult?.evacuationRoutes?.length
+    ? routeResult.evacuationRoutes
+    : routeResult?.route
+      ? [routeResult]
+      : [];
+  await Promise.all(routes.map(route => Route.create({
+    mapId,
+    startNode: route.startNode || fallbackStartNode,
+    exitNode: route.exitNode,
+    route: route.route,
+    distance: route.distance,
+    risk: route.risk,
+    rerouted: routeResult.rerouted || false,
+    blockedNodes: routeResult.blockedNode ? [routeResult.blockedNode] : [],
+    reason: routeResult.reason,
+  })));
+}
+
 async function getCurrent(req, res, next) {
   try {
     const latest = await Detection.find().sort('-timestamp').limit(10);
@@ -23,7 +42,7 @@ async function simulate(req, res, next) {
     const scenarios = {
       normal:          { cameraId: 'CAM-01', nodeId: 'CORR-A',   startNode: 'ROOM-A',   riskLevel: 'LOW',      fire: false, smoke: false },
       fire_room_a:     { cameraId: 'CAM-02', nodeId: 'ROOM-A',   startNode: 'ROOM-A',   riskLevel: 'CRITICAL', fire: true,  smoke: true  },
-      smoke_corridor:  { cameraId: 'CAM-01', nodeId: 'CORR-A',  startNode: 'CORR-A',  riskLevel: 'HIGH',     fire: false, smoke: true  },
+      smoke_corridor:  { cameraId: 'CAM-01', nodeId: 'CORR-A',  startNode: 'CORR-A',  riskLevel: 'MODERATE', fire: false, smoke: true  },
       crowd_room_b:    { cameraId: 'CAM-03', nodeId: 'ROOM-B',  startNode: 'ROOM-B',  riskLevel: 'MODERATE', fire: false, smoke: false },
       fire_junction:   { cameraId: 'CAM-04', nodeId: 'JUNCTION', startNode: 'JUNCTION', riskLevel: 'CRITICAL', fire: true,  smoke: true  },
     };
@@ -39,7 +58,7 @@ async function simulate(req, res, next) {
 
       const dynamicScenarios = {
         fire: { riskLevel: 'CRITICAL', fire: true, smoke: true },
-        smoke: { riskLevel: 'HIGH', fire: false, smoke: true },
+        smoke: { riskLevel: 'MODERATE', fire: false, smoke: true },
         crowd: { riskLevel: 'MODERATE', fire: false, smoke: false },
         blocked: { riskLevel: 'CRITICAL', fire: false, smoke: false },
       };
@@ -58,9 +77,6 @@ async function simulate(req, res, next) {
       if (!['LOW', 'MODERATE', 'HIGH', 'CRITICAL'].includes(sim.riskLevel)) {
         return res.status(400).json({ error: 'riskLevel must be LOW, MODERATE, HIGH, or CRITICAL' });
       }
-      if (!['LOW', 'MODERATE'].includes(sim.riskLevel) && mapData.nodes[nodeId].type === 'exit' && scenario !== 'blocked' && scenario !== 'custom') {
-        return res.status(400).json({ error: 'Fire and smoke scenarios must target a non-exit area' });
-      }
     }
 
     if (!sim) return res.status(400).json({ error: `Unknown scenario: ${scenario}` });
@@ -76,7 +92,10 @@ async function simulate(req, res, next) {
         smoke: false,
       };
     }
-    const activeStart = startNode || sim.startNode ||
+    const hazardRoomStart = (sim.fire || sim.smoke) && mapData.nodes[sim.nodeId]?.type === 'room'
+      ? sim.nodeId
+      : null;
+    const activeStart = hazardRoomStart || startNode || sim.startNode ||
       Object.values(mapData.nodes).find(node => node.type === 'room')?.id ||
       Object.keys(mapData.nodes)[0];
     if (!activeStart || !mapData.nodes[activeStart]) {
@@ -88,9 +107,10 @@ async function simulate(req, res, next) {
 
     await resetAllHazards(activeMapId);
 
+    const effectiveRiskLevel = sim.fire ? 'CRITICAL' : sim.riskLevel;
     const routeResult = scenario === 'normal'
       ? await calculateRoute(activeMapId, activeStart)
-      : await reroute(activeMapId, sim.cameraId, sim.nodeId, sim.riskLevel, activeStart);
+      : await reroute(activeMapId, sim.cameraId, sim.nodeId, effectiveRiskLevel, activeStart);
 
     // Save detection record
     const detection = await Detection.create({
@@ -98,24 +118,11 @@ async function simulate(req, res, next) {
       nodeId: sim.nodeId,
       fireDetected: sim.fire,
       smokeDetected: sim.smoke,
-      riskLevel: sim.riskLevel,
+      riskLevel: effectiveRiskLevel,
       rawResult: { simulation: true, scenario },
     });
 
-    // Save route
-    if (routeResult.route) {
-      await Route.create({
-        mapId: activeMapId,
-        startNode: activeStart,
-        exitNode: routeResult.exitNode,
-        route: routeResult.route,
-        distance: routeResult.distance,
-        risk: routeResult.risk,
-        rerouted: routeResult.rerouted || false,
-        blockedNodes: routeResult.blockedNode ? [routeResult.blockedNode] : [],
-        reason: routeResult.reason,
-      });
-    }
+    await saveRouteResults(activeMapId, routeResult, activeStart);
 
     // Create alerts
     if (sim.fire) {
@@ -127,7 +134,7 @@ async function simulate(req, res, next) {
     }
     if (sim.smoke) {
       await createAlert(io, {
-        type: 'SMOKE', severity: 'HIGH',
+        type: 'SMOKE', severity: 'WARNING',
         message: `💨 Smoke detected at ${sim.nodeId} via ${sim.cameraId}`,
         location: sim.nodeId, cameraId: sim.cameraId, nodeId: sim.nodeId,
       });
@@ -192,35 +199,28 @@ async function processLiveFrame(req, res, next) {
     );
 
     // Persist detection
+    const riskLevel = result.fireSmoke.fireDetected
+      ? 'CRITICAL'
+      : result.risk.level.toUpperCase();
     const detection = await Detection.create({
       cameraId: camera_id,
       nodeId,
       fireDetected:  result.fireSmoke.fireDetected,
       smokeDetected: result.fireSmoke.smokeDetected,
-      riskLevel:     result.risk.level.toUpperCase(),
+      riskLevel,
       rawResult:     result,
     });
 
-    const riskLevel = result.risk.level.toUpperCase();
     let routeResult = null;
 
-    // Reroute if risk is HIGH or CRITICAL
-    if (riskLevel === 'HIGH' || riskLevel === 'CRITICAL') {
-      routeResult = await reroute(mapId, camera_id, nodeId, riskLevel, startNode);
-
-      if (routeResult?.route) {
-        await Route.create({
-          mapId,
-          startNode,
-          exitNode:     routeResult.exitNode,
-          route:        routeResult.route,
-          distance:     routeResult.distance,
-          risk:         routeResult.risk,
-          rerouted:     routeResult.rerouted || false,
-          blockedNodes: routeResult.blockedNode ? [routeResult.blockedNode] : [],
-          reason:       routeResult.reason,
-        });
-      }
+    // Apply at MODERATE too, so smoke-only results trigger a safer route review.
+    if (result.fireSmoke.fireDetected || ['MODERATE', 'HIGH', 'CRITICAL'].includes(riskLevel)) {
+      const mapData = await getMap(mapId);
+      const incidentAtRoom = mapData.nodes?.[nodeId]?.type === 'room' &&
+        (result.fireSmoke.fireDetected || result.fireSmoke.smokeDetected);
+      const evacuationStart = incidentAtRoom ? nodeId : startNode;
+      routeResult = await reroute(mapId, camera_id, nodeId, riskLevel, evacuationStart);
+      await saveRouteResults(mapId, routeResult, evacuationStart);
     }
 
     // Fire alert
@@ -235,7 +235,7 @@ async function processLiveFrame(req, res, next) {
     // Smoke alert
     if (result.fireSmoke.smokeDetected) {
       await createAlert(io, {
-        type: 'SMOKE', severity: 'HIGH',
+        type: 'SMOKE', severity: 'WARNING',
         message: `💨 Smoke detected at ${nodeId} via ${camera_id}`,
         location: nodeId, cameraId: camera_id, nodeId,
       });

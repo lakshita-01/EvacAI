@@ -1,135 +1,121 @@
-# Evac-AI API Documentation
+# Evac-AI API Reference
 
-Base URLs:
-- Backend:     http://localhost:3001/api
-- AI Service:  http://localhost:8000/api
-- Map Service: http://localhost:8001/api
+Local base URLs:
 
----
+- Backend: `http://localhost:3001/api`
+- AI service: `http://localhost:8000/api`
+- Map service: `http://localhost:8001/api`
+
+The frontend development server at port `5173` proxies `/api` to the backend.
 
 ## Backend API
 
 ### Health
-```
-GET /ai/health
-Response: { backend, aiService, mapService }
-```
+
+`GET /ai/health` returns backend status and the health response from the AI and map services (or `unavailable` for a failed dependency).
 
 ### Maps
-```
-GET  /maps/demo          → Load demo building + graph
-GET  /maps/:id           → Get map by ID
-GET  /maps               → List all buildings
-```
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /maps` | List saved building metadata without graph data |
+| `GET /maps/demo` | Load demo map and upsert it in MongoDB |
+| `POST /maps/upload` | Multipart DXF upload with field `file` |
+| `POST /maps/draft` | Create a manually annotated image map from graph JSON |
+| `PUT /maps/:id/draft` | Update an existing image map |
+| `GET /maps/:id` | Load a map; restore its graph from MongoDB if missing in map-service memory |
+
+Image-map request JSON contains `nodes`, `edges`, `exits`, optional `cameraNodeIds`, `walls`, and optional PNG `imageData`. Nodes have an `id`, `type`, coordinates `x`/`y`, `label`, and optional `capacity`. Edges specify `source` and `target` IDs.
 
 ### Cameras
-```
-GET  /cameras            → List cameras
-POST /cameras            → Create camera
-POST /cameras/seed-demo  → Seed demo cameras
-PUT  /cameras/:id        → Update camera
-```
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /cameras` | List camera records |
+| `POST /cameras` | Create a camera from JSON |
+| `POST /cameras/seed-demo` | Insert or update the four demo cameras |
+| `PUT /cameras/:id` | Update a camera identified by `cameraId` |
 
 ### Analysis
-```
-GET  /analysis/current   → Latest 10 detections
-POST /analysis/simulate  → Run simulation scenario
-  Body: { scenario, mapId?, startNode? }
-  Scenarios: normal | fire_room_a | smoke_corridor | crowd_room_b | fire_junction
-```
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /analysis/current` | Return the latest 10 detections |
+| `POST /analysis/simulate` | Run a built-in or selected-node simulation |
+| `POST /analysis/live` | Analyze a still upload or webcam frame |
+
+Simulation JSON fields: `scenario`, optional `mapId`, `nodeId`, and `riskLevel` for custom severity. Built-in scenarios are `normal`, `fire_room_a`, `smoke_corridor`, `crowd_room_b`, and `fire_junction`; map scenarios are `fire`, `smoke`, `crowd`, `blocked`, and `custom`. Smoke simulation is MODERATE. A room fire starts at that room; fire at exits, stairs, corridors, or junctions routes each room.
+
+Live analysis uses multipart fields `file`, `camera_id`, `room_capacity`, `node_id`, `map_id`, and `start_node`. The response includes AI `people`, `fireSmoke`, `density`, and `risk` objects, plus the persisted `detection` and any `route` result.
 
 ### Routes
-```
-POST /routes/calculate   → Calculate route
-  Body: { mapId, startNode, algorithm? }
-POST /routes/reroute     → Apply hazard + reroute
-  Body: { mapId, cameraId, nodeId, riskLevel, startNode? }
-POST /routes/reset       → Reset node hazard
-  Body: { mapId, nodeId }
-GET  /routes/current     → Latest route
-```
+
+| Method and path | Request fields | Purpose |
+| --- | --- | --- |
+| `POST /routes/calculate` | `mapId`, `startNode`, optional `algorithm` | Calculate and save a route |
+| `POST /routes/reroute` | `mapId`, `cameraId`, `nodeId`, `riskLevel`, optional `startNode` | Apply a hazard and return a route or per-room assignments |
+| `GET /routes/current` | — | Return the latest saved route |
+| `POST /routes/reset` | `mapId`, `nodeId` | Clear one node hazard |
+| `POST /routes/reset-all` | `mapId` | Clear every hazard on the map |
+
+For an exit/stair/corridor/junction hazard, the reroute response contains `evacuationRoutes` (one object per routable room) and `evacuationFailures` (rooms without a path). Safe exits are preferred; a safe stair is used only when a room cannot reach an exit. Routes try to use different exits and fewer shared edges where possible.
 
 ### Alerts
-```
-GET   /alerts            → Active alerts (resolved=false by default)
-POST  /alerts            → Create alert
-POST  /alerts/resolve-all → Resolve all alerts
-PATCH /alerts/:id        → Resolve single alert
-```
 
----
+| Method and path | Purpose |
+| --- | --- |
+| `GET /alerts` | List the latest 50 active alerts; `?resolved=true` includes resolved history |
+| `POST /alerts` | Create an alert |
+| `PATCH /alerts/:id` | Resolve one alert |
+| `POST /alerts/resolve-all` | Resolve all active alerts |
 
-## AI Service API (port 8000)
+Smoke alerts use `WARNING` severity; fire alerts use `CRITICAL` severity. Alert severity and aggregate AI risk are separate values.
 
-```
-GET  /api/health
-GET  /api/model/info
-POST /api/analyze/frame
-  Form: file (image), camera_id, room_capacity
-  Response: { timestamp, cameraId, people, fireSmoke, density, risk }
-```
+## AI Service API
 
----
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health` | Health check |
+| `GET /model/info` | Model names and class IDs |
+| `POST /analyze/frame` | Multipart analysis; fields `file`, `camera_id`, `room_capacity` |
 
-## Map Service API (port 8001)
-
-```
-GET  /api/health
-GET  /api/maps/demo
-POST /api/maps/upload          (DXF file upload)
-GET  /api/maps/:id
-GET  /api/maps/:id/graph
-POST /api/routes/calculate     { mapId, startNode, algorithm }
-POST /api/routes/reroute       { mapId, cameraId, nodeId, riskLevel, startNode }
-POST /api/routes/reset-hazard  { mapId, nodeId }
-```
-
----
-
-## Socket.IO Events (port 3001)
-
-### Server → Client
-```
-alert        → New alert object
-stateUpdate  → { type, scenario, detection, route, mapId }
-```
-
----
-
-## Standard AI Response Format
+Analysis response shape:
 
 ```json
 {
-  "timestamp": "2026-01-01T10:00:00Z",
+  "timestamp": "2026-11-30T10:00:00Z",
   "cameraId": "CAM-01",
-  "people": {
-    "count": 12,
-    "detections": [{ "x1": 100, "y1": 80, "x2": 180, "y2": 320, "confidence": 0.87 }]
-  },
+  "people": { "count": 12, "detections": [] },
   "fireSmoke": {
-    "fireDetected": true,
-    "fireConfidence": 0.91,
+    "fireDetected": false,
+    "fireConfidence": 0.0,
     "smokeDetected": true,
     "smokeConfidence": 0.76,
-    "detections": [{ "label": "fire", "confidence": 0.91, "x1": 200, "y1": 150, "x2": 350, "y2": 300 }]
+    "detections": []
   },
-  "density": { "value": 0.72, "percent": 72.0, "level": "HIGH" },
-  "risk":    { "score": 80, "level": "HIGH" }
+  "density": { "value": 0.24, "percent": 24.0, "level": "LOW" },
+  "risk": { "score": 30, "level": "MODERATE" }
 }
 ```
 
-## Standard Route Response Format
+Risk is a prototype score: fire 60, smoke 30, HIGH density 15, CRITICAL density 20, capped at 100. The backend elevates any detected fire to CRITICAL in the application record.
 
-```json
-{
-  "startNode": "ROOM-A",
-  "exitNode": "EXIT-B",
-  "route": ["ROOM-A", "CORR-A", "JUNCTION", "EXIT-B"],
-  "distance": 650.0,
-  "risk": "normal",
-  "algorithm": "astar",
-  "rerouted": true,
-  "blockedNode": "CORR-A",
-  "reason": "CRITICAL detected at CORR-A via CAM-01"
-}
-```
+## Map Service API
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health` | Health check |
+| `GET /maps/demo` | Demo graph |
+| `POST /maps/upload` | DXF upload |
+| `POST /maps/draft`, `PUT /maps/{map_id}/draft` | Create/edit an image-map graph |
+| `GET /maps/{map_id}` | Graph lookup |
+| `GET /maps/{map_id}/graph` | Nodes, edges, and exit IDs |
+| `POST /maps/restore` | Restore JSON body `{ "mapData": ... }` |
+| `POST /routes/calculate` | Request `{ mapId, startNode, algorithm? }` |
+| `POST /routes/reroute` | Request `{ mapId, cameraId, nodeId, riskLevel, startNode? }` |
+| `POST /routes/reset-hazard` | Request `{ mapId, nodeId }` |
+| `POST /routes/reset-all` | Request `{ mapId }` |
+
+## Socket.IO events
+
+The backend emits `alert` with a new alert object and `stateUpdate` with workflow updates including `type`, `detection`, `route`, and `mapId`.

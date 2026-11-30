@@ -31,6 +31,73 @@ function crosses(a, b, c, d) {
   return o1 * o2 < 0 && o3 * o4 < 0;
 }
 
+function buildDoorConnections(nodes, walls, existingEdges = []) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const edges = existingEdges.filter(edge => {
+    const source = byId.get(edge.source);
+    const target = byId.get(edge.target);
+    if (!source || !target || (source.type === 'room' && target.type === 'room')) return false;
+    return !walls.some(wall => crosses(source, target, wall.start, wall.end));
+  });
+  const edgeKeys = new Set(edges.map(edge => [edge.source, edge.target].sort().join('|')));
+  const connect = (source, target) => {
+    if (!source || !target || source.id === target.id) return;
+    if (walls.some(wall => crosses(source, target, wall.start, wall.end))) return;
+    const key = [source.id, target.id].sort().join('|');
+    if (edgeKeys.has(key)) return;
+    edges.push({ source: source.id, target: target.id });
+    edgeKeys.add(key);
+  };
+  const nearest = (source, candidates) => candidates
+    .filter(candidate => candidate.id !== source.id &&
+      !walls.some(wall => crosses(source, candidate, wall.start, wall.end)))
+    .map(candidate => ({ candidate, distance: Math.hypot(source.x - candidate.x, source.y - candidate.y) }))
+    .filter(item => item.distance > 0)
+    .sort((a, b) => a.distance - b.distance)[0]?.candidate;
+
+  const doors = nodes.filter(node => node.type === 'door');
+  doors.forEach((door, index) => {
+    const earlierDoors = doors.slice(0, index);
+    const alreadyConnected = edges.some(edge =>
+      edge.source === door.id && earlierDoors.some(candidate => candidate.id === edge.target) ||
+      edge.target === door.id && earlierDoors.some(candidate => candidate.id === edge.source));
+    if (!alreadyConnected) {
+      // The first door has no earlier doors, so attach it to the nearest
+      // later door instead of leaving it as a dead end on its room's branch.
+      const doorCandidates = earlierDoors.length ? earlierDoors : doors.slice(index + 1);
+      const nearestDoor = nearest(door, doorCandidates);
+      const earlierBackbone = nodes.slice(0, nodes.indexOf(door))
+        .filter(node => node.type !== 'room' && node.type !== 'door');
+      const backboneCandidates = earlierBackbone.length
+        ? earlierBackbone
+        : nodes.filter(node => node.type !== 'room' && node.type !== 'door');
+      connect(door, nearestDoor || nearest(door, backboneCandidates));
+    }
+  });
+
+  if (doors.length) {
+    for (const room of nodes.filter(node => node.type === 'room')) {
+      const alreadyConnected = edges.some(edge =>
+        edge.source === room.id && byId.get(edge.target)?.type === 'door' ||
+        edge.target === room.id && byId.get(edge.source)?.type === 'door');
+      if (!alreadyConnected) connect(room, nearest(room, doors));
+    }
+    for (const area of nodes.filter(node => node.type !== 'room' && node.type !== 'door')) {
+      const alreadyConnected = edges.some(edge =>
+        edge.source === area.id && byId.get(edge.target)?.type === 'door' ||
+        edge.target === area.id && byId.get(edge.source)?.type === 'door');
+      if (!alreadyConnected) connect(area, nearest(area, doors));
+    }
+  } else {
+    const backbone = nodes.filter(node => node.type !== 'room');
+    backbone.forEach((area, index) => {
+      if (index > 0) connect(area, nearest(area, backbone.slice(0, index)));
+    });
+  }
+
+  return edges;
+}
+
 export default function MapDraftEditor({ imageData, initialMap = null, onCancel, onCreate }) {
   const canvasRef = useRef(null);
   const [mode, setMode] = useState('area');
@@ -40,7 +107,16 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
   const [cameraNodeIds, setCameraNodeIds] = useState(() => initialMap
     ? (initialMap.cameras || []).map(camera => camera.nodeId)
     : []);
-  const [edges, setEdges] = useState(() => initialMap ? (initialMap.edges || []) : []);
+  const [edges, setEdges] = useState(() => initialMap
+    ? buildDoorConnections(
+      Object.values(initialMap.nodes || {}),
+      (initialMap.walls || []).map(wall => ({
+        start: { x: wall.x1, y: wall.y1 },
+        end: { x: wall.x2, y: wall.y2 },
+      })),
+      initialMap.edges || [],
+    )
+    : []);
   const [walls, setWalls] = useState(() => initialMap
     ? (initialMap.walls || []).map(wall => ({
       start: { x: wall.x1, y: wall.y1 },
@@ -75,19 +151,24 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
       let nextIndex = 1;
       while (nodes.some(node => node.id === `N${String(nextIndex).padStart(2, '0')}`)) nextIndex += 1;
       const id = `N${String(nextIndex).padStart(2, '0')}`;
-      setNodes(current => [...current, {
+      const newNode = {
         id,
         type: nodeType,
         x: point.x,
         y: point.y,
         label: newLabel.trim() || `${typeLabel} ${count}`,
         capacity: 50,
-      }]);
+      };
+      const nextNodes = [...nodes, newNode];
+      setNodes(nextNodes);
+      setEdges(current => buildDoorConnections(nextNodes, walls, current));
       setNewLabel('');
     } else if (mode === 'wall') {
       if (!wallStart) setWallStart(point);
       else {
-        setWalls(current => [...current, { start: wallStart, end: point }]);
+        const nextWalls = [...walls, { start: wallStart, end: point }];
+        setWalls(nextWalls);
+        setEdges(current => buildDoorConnections(nodes, nextWalls, current));
         setWallStart(null);
       }
     }
@@ -104,6 +185,14 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
       setConnectFrom(nodeId);
       return;
     }
+    const sourceNode = nodes.find(node => node.id === connectFrom);
+    const targetNode = nodes.find(node => node.id === nodeId);
+    if ((sourceNode?.type === 'room' || targetNode?.type === 'room') &&
+      ![sourceNode?.type, targetNode?.type].includes('door')) {
+      setError('Rooms must connect through a door node.');
+      setConnectFrom(null);
+      return;
+    }
     if (connectFrom !== nodeId && !edges.some(edge =>
       (edge.source === connectFrom && edge.target === nodeId) ||
       (edge.source === nodeId && edge.target === connectFrom)
@@ -114,13 +203,20 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
   }
 
   function updateNode(nodeId, update) {
-    setNodes(current => current.map(node => node.id === nodeId ? { ...node, ...update } : node));
+    const nextNodes = nodes.map(node => node.id === nodeId ? { ...node, ...update } : node);
+    setNodes(nextNodes);
+    setEdges(current => buildDoorConnections(nextNodes, walls, current));
   }
 
   function removeNode(nodeId) {
-    setNodes(current => current.filter(node => node.id !== nodeId));
+    const nextNodes = nodes.filter(node => node.id !== nodeId);
+    setNodes(nextNodes);
     setCameraNodeIds(current => current.filter(id => id !== nodeId));
-    setEdges(current => current.filter(edge => edge.source !== nodeId && edge.target !== nodeId));
+    setEdges(current => buildDoorConnections(
+      nextNodes,
+      walls,
+      current.filter(edge => edge.source !== nodeId && edge.target !== nodeId),
+    ));
     if (connectFrom === nodeId) setConnectFrom(null);
   }
 
@@ -165,7 +261,7 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
           <div>
             <p className="map-editor-eyebrow">FLOOR PLAN REVIEW</p>
             <h2 id="map-editor-title">{initialMap ? 'Edit floor map' : 'Build a route-ready map'}</h2>
-            <p>Mark areas on the image, choose rooms with cameras, connect walkable spaces, and outline walls.</p>
+            <p>Rooms connect to doors, and doors form the walkable network automatically. Review the links, connect any isolated areas, choose camera rooms, and outline walls.</p>
           </div>
           <button type="button" className="map-editor-close" onClick={onCancel} aria-label="Close map editor">×</button>
         </header>
@@ -259,7 +355,11 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
                   {walls.map((wall, index) => (
                     <div key={`wall-${index}`}>
                       <span>Wall {index + 1}</span>
-                      <button type="button" onClick={() => setWalls(current => current.filter((_, wallIndex) => wallIndex !== index))}
+                      <button type="button" onClick={() => {
+                        const nextWalls = walls.filter((_, wallIndex) => wallIndex !== index);
+                        setWalls(nextWalls);
+                        setEdges(current => buildDoorConnections(nodes, nextWalls, current));
+                      }}
                         aria-label={`Remove wall ${index + 1}`}>×</button>
                     </div>
                   ))}

@@ -26,25 +26,20 @@ export default function SimulationControls({
       : roomCameras;
   const targetNodes = nodes.filter(node => node.type !== 'exit');
   const [targetNodeId, setTargetNodeId] = useState('');
-  const [startNodeId, setStartNodeId] = useState('');
   const [customRisk, setCustomRisk] = useState('CRITICAL');
 
   useEffect(() => {
     if (!nodes.some(node => node.id === targetNodeId)) {
       setTargetNodeId((targetNodes[0] || nodes[0])?.id || '');
     }
-    if (!nodes.some(node => node.id === startNodeId)) {
-      setStartNodeId(nodes.find(node => node.type === 'room')?.id || nodes[0]?.id || '');
-    }
-  }, [mapData?.mapId, nodes, targetNodeId, startNodeId]);
+  }, [mapData?.mapId, nodes, targetNodeId]);
 
   const selectedNode = nodes.find(node => node.id === targetNodeId);
-  const selectedStart = nodes.find(node => node.id === startNodeId);
   const dynamicOptions = [
-    { id: 'fire', label: 'Fire', icon: '🔥', nonExitOnly: true },
-    { id: 'smoke', label: 'Smoke', icon: '💨', nonExitOnly: true },
-    { id: 'crowd', label: 'High crowd', icon: '👥', nonExitOnly: true },
-    { id: 'blocked', label: 'Block area', icon: '⛔', nonExitOnly: false },
+    { id: 'fire', label: 'Fire', icon: '🔥' },
+    { id: 'smoke', label: 'Smoke', icon: '💨' },
+    { id: 'crowd', label: 'High crowd', icon: '👥' },
+    { id: 'blocked', label: 'Block area', icon: '⛔' },
   ];
 
   return (
@@ -106,19 +101,11 @@ export default function SimulationControls({
               {nodes.map(node => <option key={node.id} value={node.id}>{node.label || node.id} · {node.type}</option>)}
             </select>
           </label>
-          <label>
-            Evacuation starts at
-            <select className="live-select" value={startNodeId}
-              onChange={event => setStartNodeId(event.target.value)} disabled={!nodes.length}>
-              {nodes.map(node => <option key={node.id} value={node.id}>{node.label || node.id}</option>)}
-            </select>
-          </label>
           <div className="scenario-grid">
             {dynamicOptions.map(option => (
               <button key={option.id}
-                onClick={() => onSimulate(option.id, targetNodeId, undefined, startNodeId)}
-                disabled={loading || imageUploading || liveActive || !selectedNode || !selectedStart ||
-                  (option.nonExitOnly && selectedNode.type === 'exit')}
+                onClick={() => onSimulate(option.id, targetNodeId)}
+                disabled={loading || imageUploading || liveActive || !selectedNode}
                 className="simulation-button">
                 <span>{option.icon}</span>
                 <span>{option.label} at {selectedNode?.label || 'area'}</span>
@@ -134,8 +121,8 @@ export default function SimulationControls({
             </select>
           </label>
           <button className="simulation-button"
-            onClick={() => onSimulate('custom', targetNodeId, customRisk, startNodeId)}
-            disabled={loading || imageUploading || liveActive || !selectedNode || !selectedStart}>
+            onClick={() => onSimulate('custom', targetNodeId, customRisk)}
+            disabled={loading || imageUploading || liveActive || !selectedNode}>
             <span>⚙️</span><span>Apply custom hazard</span>
           </button>
         </div>

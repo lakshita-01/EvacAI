@@ -49,6 +49,10 @@ Free personal accounts in good standing (verified email and account older than 3
 
 Set the backend's `AI_SERVICE_URL` to the Space's base URL (without `/api`), for example `https://your-account-evac-ai.hf.space`.
 
+## Analysis and risk output
+
+The response separates model detections, crowd density, and the aggregate risk heuristic. Current risk weights are 60 for fire, 30 for smoke, 15 for HIGH density, and 20 for CRITICAL density, with scores capped at 100 and mapped to LOW (0–25), MODERATE (26–50), HIGH (51–75), and CRITICAL (76–100). Smoke alone is MODERATE. Fire alone scores HIGH in this AI service; the backend elevates a detected fire to CRITICAL for the application incident record. The backend emits smoke alerts as WARNING severity. These prototype weights are not approved fire-safety thresholds.
+
 ## Local development
 
 From this directory, install `requirements.txt` and run:
@@ -66,8 +70,12 @@ Person detections use a `0.25` confidence threshold by default to improve recall
 - Fire/smoke: `models/fire_smoke/best.pt` (custom model; train with `python training/train_fire_smoke.py`)
 - Class IDs from `data.yaml`: `0 = smoke`, `1 = fire`
 
+The configured paths are under `ai-service/models/`. A legacy `best.pt` at the repository root is not used by these paths. The custom `models/fire_smoke/best.pt` checkpoint is excluded from normal source control and must be supplied locally or through the private model repository configuration.
+
 ## Tests
 
 ```powershell
 python -m pytest tests\test_person.py tests\test_analysis.py -v
 ```
+
+The fire/smoke integration tests require the configured custom checkpoint. Model loader and private-weight path tests are also available under `tests/`.

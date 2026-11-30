@@ -70,7 +70,7 @@ def build_graph_from_entities(entities: list[dict], bounds: dict) -> dict:
 
         cx_canvas, cy_canvas = cad_to_canvas(cx, cy, bounds)
         node_id = f"N{node_counter:02d}"
-        node_type = "exit" if category == "exit" else category
+        node_type = "stairs" if category == "stair" else category
         label = entity.get("text", node_id)
 
         nodes[node_id] = GraphNode(
@@ -82,22 +82,65 @@ def build_graph_from_entities(entities: list[dict], bounds: dict) -> dict:
         )
         node_counter += 1
 
-    # Connect nodes that are within proximity threshold
+    # Connect nearby walkable areas, but route room access through door nodes.
     node_list = list(nodes.values())
     PROXIMITY = 150  # canvas pixels
+    edge_keys = set()
+
+    def add_edge(n1: GraphNode, n2: GraphNode) -> None:
+        if n1.id == n2.id:
+            return
+        key = tuple(sorted((n1.id, n2.id)))
+        if key in edge_keys:
+            return
+        wall_crossed = any(segments_intersect(
+            (n1.x, n1.y),
+            (n2.x, n2.y),
+            (wall["x1"], wall["y1"]),
+            (wall["x2"], wall["y2"]),
+        ) for wall in walls)
+        if wall_crossed:
+            return
+        edges.append(GraphEdge(source=n1.id, target=n2.id, distance=_distance(n1, n2)))
+        edge_keys.add(key)
 
     for i, n1 in enumerate(node_list):
         for n2 in node_list[i + 1:]:
             d = _distance(n1, n2)
-            wall_crossed = any(segments_intersect(
-                (n1.x, n1.y),
-                (n2.x, n2.y),
+            if n1.type == "room" and n2.type == "room":
+                continue
+            if "room" in (n1.type, n2.type) and "door" not in (n1.type, n2.type):
+                continue
+            if d <= PROXIMITY:
+                add_edge(n1, n2)
+
+    # Join door nodes into a nearest-clear-door network even when doors are
+    # farther apart than the local adjacency threshold.
+    door_nodes = [node for node in node_list if node.type == "door"]
+    for index, door in enumerate(door_nodes[1:], start=1):
+        earlier_doors = door_nodes[:index]
+        if any(tuple(sorted((door.id, other.id))) in edge_keys for other in earlier_doors):
+            continue
+        clear_doors = [other for other in earlier_doors if not any(segments_intersect(
+            (door.x, door.y),
+            (other.x, other.y),
+            (wall["x1"], wall["y1"]),
+            (wall["x2"], wall["y2"]),
+        ) for wall in walls)]
+        if clear_doors:
+            add_edge(door, min(clear_doors, key=lambda other: _distance(door, other)))
+        else:
+            earlier_walkable = [node for node in node_list
+                                if node.id != door.id and node.type != "room"
+                                and (node.type != "door" or node in earlier_doors)]
+            clear_walkable = [other for other in earlier_walkable if not any(segments_intersect(
+                (door.x, door.y),
+                (other.x, other.y),
                 (wall["x1"], wall["y1"]),
                 (wall["x2"], wall["y2"]),
-            ) for wall in walls)
-            if d <= PROXIMITY and not wall_crossed:
-                edge = GraphEdge(source=n1.id, target=n2.id, distance=d)
-                edges.append(edge)
+            ) for wall in walls)]
+            if clear_walkable:
+                add_edge(door, min(clear_walkable, key=lambda other: _distance(door, other)))
 
     return {
         "nodes": {nid: n.to_dict() for nid, n in nodes.items()},

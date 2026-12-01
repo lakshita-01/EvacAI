@@ -34,10 +34,31 @@ function Start-LocalService(
     $listener = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     if ($listener) {
         if (Test-HttpEndpoint $healthUrl) {
-            Write-Host "$name is already responding on port $port."
-            return
+            if ($name -eq 'map-service') {
+                $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3
+                $supportsAreaCameras = $health.service -eq 'evac-ai-map' -and
+                    @($health.cameraAssignmentTypes) -contains 'corridor' -and
+                    @($health.cameraAssignmentTypes) -contains 'exit'
+                if (-not $supportsAreaCameras) {
+                    $staleProcessIds = @($listener | Select-Object -ExpandProperty OwningProcess -Unique)
+                    foreach ($processId in $staleProcessIds) {
+                        Stop-Process -Id $processId -Force -ErrorAction Stop
+                        Write-Host "Stopped outdated map service process $processId on port $port."
+                    }
+                    $script:processes = @($script:processes | Where-Object { $staleProcessIds -notcontains $_.id })
+                    $script:processes | ConvertTo-Json | Set-Content -Path $pidFile
+                    Start-Sleep -Seconds 1
+                } else {
+                    Write-Host "$name is already responding with current camera-area support on port $port."
+                    return
+                }
+            } else {
+                Write-Host "$name is already responding on port $port."
+                return
+            }
+        } else {
+            throw "Port $port is already in use, but $name did not pass its health check ($healthUrl)."
         }
-        throw "Port $port is already in use, but $name did not pass its health check ($healthUrl)."
     }
 
     $stdout = Join-Path $logDir "$name.log"

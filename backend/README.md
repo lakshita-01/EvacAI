@@ -50,6 +50,7 @@ Image analysis accepts multipart fields `file`, `camera_id`, `room_capacity`, `n
 - A room fire routes from the affected room. Hazards at exits, stairs, corridors, or junctions produce per-room routes to safe exits, with stairs used when a room cannot reach a safe exit.
 - Smoke-only incidents use MODERATE risk and WARNING alert severity; fire detections are elevated to CRITICAL.
 - MongoDB stores saved map graph data and application records. The map service has an in-memory working graph; `GET /maps/:id` restores it from MongoDB if needed.
+- Camera assignments for image maps are saved with the MongoDB building record and added to map responses by the backend, so camera locations work for rooms, corridors, junctions, exits, and stairs without depending on the map service's camera validator.
 - Simulation writes detection and alert records just like other dashboard events, with simulation metadata in the detection's `rawResult`.
 
 ## Tests

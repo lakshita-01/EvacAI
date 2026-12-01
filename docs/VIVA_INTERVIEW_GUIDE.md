@@ -42,7 +42,7 @@ flowchart LR
 
 1. `MapUploadControl.jsx` accepts a DXF, PNG, or JPG up to 15 MB.
 2. A DXF is posted as multipart form data to `POST /api/maps/upload`.
-3. A PNG/JPG is decoded in the browser, fitted onto a 1200 by 800 canvas, and normalized to a PNG data URL. `MapDraftEditor.jsx` lets the user add and label rooms, corridors, doors, stairs, junctions, and exits. Rooms attach to the nearest clear door, doors are connected into a walkable network, and other non-room areas attach to doors. Suggested links crossing a marked wall are skipped; the user can review/remove links, add manual links, draw/remove walls, and select camera-equipped rooms.
+3. A PNG/JPG is decoded in the browser, fitted onto a 1200 by 800 canvas, and normalized to a PNG data URL. `MapDraftEditor.jsx` lets the user add and label rooms, corridors, doors, stairs, junctions, and exits. Rooms attach to the nearest clear door, doors are connected into a walkable network, and other non-room areas attach to doors. Suggested links crossing a marked wall are skipped; the user can review/remove links, add manual links, draw/remove walls, and select cameras for rooms, corridors, junctions, exits, or stairs.
 4. The browser posts an image-map graph to `POST /api/maps/draft`. The backend asks the map service to validate and create it, then saves `graphData` in MongoDB.
 5. Editing an image map posts to `PUT /api/maps/:id/draft`, and both the map service's working graph and MongoDB's saved graph are updated.
 6. The active map ID is stored in browser `localStorage`. On reload, the frontend requests that ID. If the routing service has restarted and lost its in-memory copy, the backend restores the graph from MongoDB and asks the map service to load it.
@@ -118,13 +118,13 @@ Although the parser's module comment lists more DXF entity types, the current ex
 
 ### Image map creation and validation
 
-Image plans use manual annotation, with automatic room-to-door and door-network links as initial suggestions when segments do not cross a drawn wall. The first door is also linked to the nearest other door (or a non-room backbone node when it is the only door), avoiding a disconnected first-door branch. The user must review topology because proximity alone cannot determine which rooms are actually connected. The map service validates IDs, positions, labels, capacity, at least one room and exit, unique room-camera assignments, valid non-self connections, no connection crossing a drawn wall, and that every room can reach an exit in the undirected graph. Edge distances are calculated from node coordinates. These checks prevent several malformed graphs from being saved, but they do not certify that the drawn map matches the real building.
+Image plans use manual annotation, with automatic room-to-door and door-network links as initial suggestions when segments do not cross a drawn wall. The first door is also linked to the nearest other door (or a non-room backbone node when it is the only door), avoiding a disconnected first-door branch. The user must review topology because proximity alone cannot determine which rooms are actually connected. The map service validates IDs, positions, labels, capacity, at least one room and exit, unique camera assignments to rooms/corridors/junctions/exits/stairs, valid non-self connections, no connection crossing a drawn wall, and that every room can reach an exit in the undirected graph. Edge distances are calculated from node coordinates. These checks prevent several malformed graphs from being saved, but they do not certify that the drawn map matches the real building.
 
 ### A* and rerouting
 
 For each candidate exit, the router searches the graph with a priority queue. It uses `f(n) = g(n) + h(n)`, where `g` is accumulated risk-weighted edge cost and `h` is Euclidean distance to the target; Dijkstra sets `h` to zero. Edges with infinite/critical cost or blocked endpoints are skipped. It compares route results for candidate exits and returns the best result it found, including a route list, accumulated cost/distance, route risk, and algorithm name. A*'s optimality guarantee depends on the heuristic not overestimating remaining cost; that assumption should be checked against the edge distances used by every map format.
 
-When rerouting, the hazard mapper updates the affected node and adjacent edges. In the current implementation, MODERATE, HIGH, and CRITICAL hazards block the affected node and adjacent edges so the selected route cannot pass through the reported hazard. A room incident routes from that room through usable doors toward stairs, then falls back to a reachable exit. An incident at an exit, stair, corridor, or junction uses Dijkstra to calculate a route for every room, prefers reachable safe exits, uses a safe stair only if that room cannot reach an exit, and attempts to spread rooms across exits and reduce shared path edges. This is a graph-search heuristic, not a building-code evacuation model.
+When rerouting, the hazard mapper updates the affected node and adjacent edges. In the current implementation, MODERATE, HIGH, and CRITICAL hazards block the affected node and adjacent edges so the selected route cannot pass through the reported hazard. A room incident routes from that room through usable doors to a reachable safe exit; a safe stair is used only when no exit route is available. An incident at an exit, stair, corridor, or junction uses Dijkstra to calculate a route for every room, prefers reachable safe exits, uses a safe stair only if that room cannot reach an exit, and attempts to spread rooms across exits and reduce shared path edges. This is a graph-search heuristic, not a building-code evacuation model.
 
 ## 6. Persistence and live state
 
@@ -329,7 +329,7 @@ A: Its in-memory graph dictionary is lost. The backend retains a graph copy in M
 A: The parser extracts supported CAD entities and classifies their layer names using keywords. The builder maps geometries to canvas coordinates, represents recognized spaces as nodes, and connects nearby nodes unless a wall crosses the connection. The result is a graph with exits for routing.
 
 **Q: Does the system understand a PNG floor plan automatically?**  
-A: No. A PNG/JPG is a visual background. A user marks areas, their types, connections, walls, and camera rooms. The map-service validates the graph before saving it.
+A: No. A PNG/JPG is a visual background. A user marks areas, their types, connections, walls, and camera locations in rooms, corridors, junctions, exits, or stairs. The map-service validates the graph before saving it.
 
 **Q: How does A* choose a route?**  
 A: It explores from the start using accumulated edge cost plus a heuristic estimate to the target. The heuristic is Euclidean distance; Dijkstra uses zero heuristic. It considers each reachable exit and returns the lowest-cost path. Risk multipliers increase or block edges.
@@ -350,7 +350,7 @@ A: The map service returns a routing error/result indicating no reachable exit. 
 A: Not necessarily. Graph distances come from CAD/canvas coordinates, but maps are not consistently calibrated to a real-world scale. The dashboard formats the value with an `m` suffix, so I would describe it as prototype graph distance unless the map has been calibrated. Correcting the units is a useful improvement.
 
 **Q: What graph checks are made for a manually annotated plan?**  
-A: Node IDs and labels must be present and unique; nodes/walls must fit the 1200×800 canvas; there must be a room and exit; camera assignments must point to unique rooms; edges must reference valid, distinct nodes and not cross walls; and every room must be connected to an exit.
+A: Node IDs and labels must be present and unique; nodes/walls must fit the 1200×800 canvas; there must be a room and exit; camera assignments must point to unique supported areas (room, corridor, junction, exit, or stairs); edges must reference valid, distinct nodes and not cross walls; and every room must be connected to an exit.
 
 ### AI and data
 
@@ -418,7 +418,7 @@ A: No. It is an academic prototype. The map geometry may be incomplete, image in
 
 1. **Problem and scope (30 sec):** Explain the decision-support prototype and its safety boundary.
 2. **Architecture (60 sec):** Point to frontend, Express backend, AI service, map service, MongoDB, and Socket.IO.
-3. **Map workflow (60 sec):** Show a plan, annotated graph, camera room, and route. Explain DXF heuristic vs manual image annotation.
+3. **Map workflow (60 sec):** Show a plan, annotated graph with camera locations on supported areas, and route. Explain DXF heuristic vs manual image annotation.
 4. **Analysis workflow (60 sec):** Upload an image/show a webcam frame; explain detector output, density, risk weights, persistence, and alerts.
 5. **Routing (60 sec):** Explain graph nodes/edges, A*, risk-weighted costs, blocked critical hazards, and reroute fallback.
 6. **Testing and limitations (60 sec):** Mention test locations and be clear about model/data dependencies, per-frame people counting, and prototype-only risk rules.
@@ -444,7 +444,7 @@ A: No. It is an academic prototype. The map geometry may be incomplete, image in
 - Start Docker/MongoDB and all four application services; check `/api/ai/health` from the backend.
 - Confirm both AI model files are available and the AI service starts without model-load errors.
 - Load the demo map and calculate a route.
-- Create or load an image plan; verify at least one room-to-exit path and camera assignment.
+- Create or load an image plan; verify at least one room-to-exit path and camera assignments across supported area types.
 - Upload a representative sample image and explain the returned boxes, counts, density, and risk fields.
 - Run a smoke/fire simulation, point out the affected node, alert, and route behavior, then reset hazards.
 - Explain how to tell simulated records from camera-derived records.

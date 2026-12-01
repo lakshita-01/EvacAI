@@ -55,6 +55,12 @@ async function simulate(req, res, next) {
       if (!mapData.nodes?.[nodeId]) {
         return res.status(400).json({ error: `Unknown simulation area: ${nodeId}` });
       }
+      const supportedSimulationAreas = new Set(['room', 'corridor', 'exit', 'stairs', 'stair', 'junction']);
+      if (!supportedSimulationAreas.has(mapData.nodes[nodeId].type)) {
+        return res.status(400).json({
+          error: 'Simulation is supported for rooms, corridors, exits, stairs, and junctions only',
+        });
+      }
 
       const dynamicScenarios = {
         fire: { riskLevel: 'CRITICAL', fire: true, smoke: true },

@@ -89,52 +89,17 @@ def reroute_via_nearest_door_to_stairs(
     exits: list[str],
     algorithm: str = "astar",
 ) -> dict:
-    """Route from the evacuation origin through its nearest usable door to stairs."""
+    """Route through the graph to a safe exit, using stairs only as fallback."""
+    exit_route = astar(nodes, edges, start_node, exits, algorithm)
+    if "route" in exit_route:
+        return exit_route
+
     stair_nodes = [node_id for node_id, node in nodes.items() if node.get("type") in {"stairs", "stair"}]
     if not stair_nodes:
-        return astar(nodes, edges, start_node, exits, algorithm)
-
-    doors = [node_id for node_id, node in nodes.items() if node.get("type") == "door"]
-    door_routes = []
-    for door_id in doors:
-        to_door = astar(nodes, edges, start_node, [door_id], algorithm)
-        if "route" not in to_door:
-            continue
-
-        to_stairs = astar(nodes, edges, door_id, stair_nodes, algorithm)
-        if "route" not in to_stairs:
-            continue
-
-        door_routes.append((to_door, to_stairs))
-
-    if door_routes:
-        to_door, to_stairs = min(
-            door_routes,
-            key=lambda paths: (
-                paths[0]["distance"],
-                paths[0]["distance"] + paths[1]["distance"],
-                paths[0]["exitNode"],
-                paths[1]["exitNode"],
-            ),
-        )
-        risk_order = {"normal": 0, "moderate": 1, "high": 2, "critical": 3}
-        risk = max(
-            (to_door["risk"], to_stairs["risk"]),
-            key=lambda level: risk_order.get(level, 0),
-        )
-        return {
-            **to_stairs,
-            "startNode": start_node,
-            "route": to_door["route"] + to_stairs["route"][1:],
-            "distance": round(to_door["distance"] + to_stairs["distance"], 2),
-            "risk": risk,
-        }
+        return exit_route
 
     stair_route = astar(nodes, edges, start_node, stair_nodes, algorithm)
-    if "route" in stair_route:
-        return stair_route
-
-    return astar(nodes, edges, start_node, exits, algorithm)
+    return stair_route if "route" in stair_route else exit_route
 
 
 def evacuate_rooms_to_safe_exits(

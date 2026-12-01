@@ -7,11 +7,11 @@ An academic prototype for visualizing building hazards and evacuation routes. Ev
 ## Features
 
 - Import DXF floor plans or upload PNG/JPG plans, then mark rooms, corridors, doors, stairs, exits, connections, and walls on image plans. Rooms attach to nearby doors, and door nodes form the automatic connection network.
-- Choose which marked rooms have cameras. Edit saved image-based maps later to add, rename, change, or remove areas and connections.
+- Choose camera locations in marked rooms, corridors, junctions, exits, or stairs. Edit saved image-based maps later to add, rename, change, or remove areas, camera assignments, and connections.
 - Save uploaded map data in MongoDB and restore the active map after a page refresh. The map service reloads saved graphs when needed.
 - Simulate fire, smoke, crowding, blocked areas, and custom-severity hazards.
 - Visualize hazards, alerts, and evacuation routes on the selected map.
-- Reroute from an affected room through connected doors toward reachable stairs, with exits as a fallback.
+- Reroute from an affected room through connected doors to a reachable safe exit; use a safe stair only if no exit route is available.
 - A room fire starts evacuation at that room. A hazard at an exit, stair, corridor, or junction calculates a route for every room toward safe exits, preferring distinct exits and paths where the map allows.
 - Analyze an uploaded image for a selected camera, or send periodic webcam frames from a live feed, to estimate people and detect fire or smoke.
 - Show analysis and hazard alerts in dismissible notifications. Moderate and higher risk states receive stronger emergency styling; a high-risk state can play the emergency alarm when sound is enabled.
@@ -21,7 +21,7 @@ For a detailed architecture walkthrough, file-by-file guide, and viva/interview 
 
 ## Dashboard workflow
 
-1. Import a DXF, PNG, or JPG floor plan. For an image plan, mark the areas and exits, connect walkable areas, draw walls, and select the rooms that have cameras.
+1. Import a DXF, PNG, or JPG floor plan. For an image plan, mark the areas and exits, connect walkable areas, draw walls, and select camera locations.
 2. Save the map. After a refresh, the app restores the last active map in that browser; saved map data is kept in MongoDB.
 3. Select a camera to upload a still image for analysis or start a live webcam feed. The AI service returns people counts, fire/smoke detections, and a risk score. Analysis banners close automatically after 10 seconds and can also be dismissed manually.
 4. Review alerts and any route update on the map. Use the map editor to update an image-based floor plan as rooms, exits, or connections change.

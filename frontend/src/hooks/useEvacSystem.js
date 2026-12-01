@@ -9,7 +9,8 @@ const ACTIVE_MAP_STORAGE_KEY = 'evac-ai-active-map-id';
 function getCameraTarget(mapData, cameraId) {
   const configured = mapData?.cameras?.find(camera => camera.cameraId === cameraId);
   const area = Object.values(mapData?.nodes || {}).find(
-    node => node.type !== 'exit' && `CAM-${node.id}` === cameraId,
+    node => ['room', 'corridor', 'junction', 'stairs', 'stair', 'exit'].includes(node.type) &&
+      `CAM-${node.id}` === cameraId,
   );
   const nodeId = configured?.nodeId || area?.id;
   if (!nodeId) return null;

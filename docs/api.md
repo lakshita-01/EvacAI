@@ -25,7 +25,7 @@ The frontend development server at port `5173` proxies `/api` to the backend.
 | `PUT /maps/:id/draft` | Update an existing image map |
 | `GET /maps/:id` | Load a map; restore its graph from MongoDB if missing in map-service memory |
 
-Image-map request JSON contains `nodes`, `edges`, `exits`, optional `cameraNodeIds`, `walls`, and optional PNG `imageData`. Nodes have an `id`, `type`, coordinates `x`/`y`, `label`, and optional `capacity`. Edges specify `source` and `target` IDs.
+Image-map request JSON contains `nodes`, `edges`, `exits`, optional `cameraNodeIds`, `walls`, and optional PNG `imageData`. Camera node IDs may reference rooms, corridors, junctions, exits, or stairs. Nodes have an `id`, `type`, coordinates `x`/`y`, `label`, and optional `capacity`. Edges specify `source` and `target` IDs.
 
 ### Cameras
 

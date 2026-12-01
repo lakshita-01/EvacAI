@@ -32,7 +32,11 @@ def _next_map_id() -> str:
 
 @router.get("/health")
 def health():
-    return {"status": "healthy", "service": "evac-ai-map"}
+    return {
+        "status": "healthy",
+        "service": "evac-ai-map",
+        "cameraAssignmentTypes": ["room", "corridor", "junction", "exit", "stairs"],
+    }
 
 
 # ─── Demo Map ─────────────────────────────────────────────────────────────────
@@ -342,8 +346,16 @@ def _save_draft_map(req: DraftMapRequest, map_id: Optional[str] = None):
     room_ids = {node_id for node_id, node in nodes.items() if node["type"] == "room"}
     if not room_ids:
         raise HTTPException(status_code=422, detail="Mark at least one room")
-    if len(set(req.cameraNodeIds)) != len(req.cameraNodeIds) or not set(req.cameraNodeIds).issubset(room_ids):
-        raise HTTPException(status_code=422, detail="Cameras must be assigned to unique room areas")
+    camera_area_types = {"room", "corridor", "junction", "exit", "stairs", "stair"}
+    camera_area_ids = {
+        node_id for node_id, node in nodes.items()
+        if node["type"] in camera_area_types
+    }
+    if len(set(req.cameraNodeIds)) != len(req.cameraNodeIds) or not set(req.cameraNodeIds).issubset(camera_area_ids):
+        raise HTTPException(
+            status_code=422,
+            detail="Cameras must be assigned to unique rooms, corridors, junctions, exits, or stairs",
+        )
 
     walls = []
     for wall in req.walls:

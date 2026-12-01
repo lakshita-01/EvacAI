@@ -9,6 +9,7 @@ const TYPES = [
   { value: 'stairs', label: 'Stairs' },
   { value: 'exit', label: 'Exit' },
 ];
+const CAMERA_AREA_TYPES = ['room', 'corridor', 'junction', 'stairs', 'exit'];
 
 const COLORS = {
   room: '#2563eb',
@@ -205,6 +206,9 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
   function updateNode(nodeId, update) {
     const nextNodes = nodes.map(node => node.id === nodeId ? { ...node, ...update } : node);
     setNodes(nextNodes);
+    if (update.type === 'door') {
+      setCameraNodeIds(current => current.filter(id => id !== nodeId));
+    }
     setEdges(current => buildDoorConnections(nextNodes, walls, current));
   }
 
@@ -244,7 +248,9 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
         walls: walls.map(wall => ({
           x1: wall.start.x, y1: wall.start.y, x2: wall.end.x, y2: wall.end.y,
         })),
-        cameraNodeIds: cameraNodeIds.filter(nodeId => nodes.some(node => node.id === nodeId && node.type === 'room')),
+        cameraNodeIds: cameraNodeIds.filter(nodeId => nodes.some(node =>
+          node.id === nodeId && CAMERA_AREA_TYPES.includes(node.type),
+        )),
         imageData,
       });
     } catch (submitError) {
@@ -261,7 +267,7 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
           <div>
             <p className="map-editor-eyebrow">FLOOR PLAN REVIEW</p>
             <h2 id="map-editor-title">{initialMap ? 'Edit floor map' : 'Build a route-ready map'}</h2>
-            <p>Rooms connect to doors, and doors form the walkable network automatically. Review the links, connect any isolated areas, choose camera rooms, and outline walls.</p>
+            <p>Rooms connect to doors, and doors form the walkable network automatically. Review the links, connect any isolated areas, choose camera locations in rooms, corridors, junctions, exits, or stairs, and outline walls.</p>
           </div>
           <button type="button" className="map-editor-close" onClick={onCancel} aria-label="Close map editor">×</button>
         </header>
@@ -323,7 +329,7 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
                   </select>
                   <button type="button" onClick={() => removeNode(node.id)} aria-label={`Remove ${node.label}`}>×</button>
                   </div>
-                  {node.type === 'room' && (
+                  {CAMERA_AREA_TYPES.includes(node.type) && (
                     <label className="map-editor-camera-choice">
                       <input
                         type="checkbox"
@@ -332,7 +338,7 @@ export default function MapDraftEditor({ imageData, initialMap = null, onCancel,
                           ? [...current, node.id]
                           : current.filter(id => id !== node.id))}
                       />
-                      Camera in this room
+                      Camera at this area
                     </label>
                   )}
                 </div>

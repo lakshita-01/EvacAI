@@ -32,8 +32,8 @@ flowchart LR
 ### Map creation and restoration
 
 1. DXF uploads go from the browser to `POST /api/maps/upload`; the backend forwards them to the map service parser.
-2. PNG/JPG plans are normalized in the browser. `MapDraftEditor.jsx` collects room/corridor/door/stair/junction/exit nodes, links, walls, and room camera assignments, then sends the graph to `POST /api/maps/draft`.
-3. The backend saves the returned graph in MongoDB (`Building.graphData`). The map service also keeps a working in-memory graph.
+2. PNG/JPG plans are normalized in the browser. `MapDraftEditor.jsx` collects room/corridor/door/stair/junction/exit nodes, links, walls, and camera assignments for rooms, corridors, junctions, exits, and stairs, then sends the graph to `POST /api/maps/draft`.
+3. The backend stores camera assignments with the map record in MongoDB and adds them to map responses. The routing service receives the graph without needing to validate camera locations; it also keeps a working in-memory graph.
 4. The selected `mapId` is stored in the browser's `localStorage`. On a map lookup miss after a service restart, the backend can restore the saved graph into map-service memory.
 
 ### Image analysis
@@ -50,7 +50,7 @@ The map graph uses room, corridor, door, junction, stair, and exit nodes with un
 - A room fire starts the evacuation route at the affected room.
 - A hazard at an exit, stair, corridor, or junction triggers route assignments for all rooms.
 - The assignment planner tries reachable safe exits first, then uses a safe stair only for rooms that cannot reach an exit. It favors unused destinations and less-overlapping paths when the graph provides alternatives.
-- Other hazards recalculate the selected route through a reachable door toward stairs, with reachable exits as fallback.
+- Other hazards recalculate the selected route through connected doors to a reachable safe exit; a safe stair is used only if no exit route is available.
 
 These are graph heuristics. The application does not infer walkable space from image pixels, verify building geometry, or implement a certified life-safety routing standard.
 
